@@ -1,4 +1,4 @@
-/*
+﻿/*
  * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
  * Lean Algorithmic Trading Engine v2.0. Copyright 2023 QuantConnect Corporation.
  *
@@ -24,7 +24,7 @@ using QuantConnect.Data.UniverseSelection;
 namespace QuantConnect.Data.Fundamental
 {
     /// <summary>
-    /// Total carrying amount of total trading, financial liabilities and debt in a non-differentiated balance sheet.
+    /// The company's total debt: long term debt and capital lease obligations plus current debt and capital lease obligations.
     /// </summary>
     public class TradingandFinancialLiabilitiesBalanceSheet : MultiPeriodField
     {
@@ -88,7 +88,7 @@ namespace QuantConnect.Data.Fundamental
         /// </summary>
         /// <param name="period">The requested period</param>
         /// <returns>The value for the period</returns>
-        public override double GetPeriodValue(string period) => FundamentalService.Get<double>(TimeProvider.GetUtcNow(), SecurityIdentifier, Enum.Parse<FundamentalProperty>($"FinancialStatements_BalanceSheet_TradingandFinancialLiabilities_{ConvertPeriod(period)}"));
+        public override double GetPeriodValue(string period) => GetPropertyValue("FinancialStatements_BalanceSheet_TradingandFinancialLiabilities", period);
 
         /// <summary>
         /// Creates a new empty instance

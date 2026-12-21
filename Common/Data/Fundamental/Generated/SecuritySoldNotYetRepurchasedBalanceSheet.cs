@@ -1,4 +1,4 @@
-/*
+﻿/*
  * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
  * Lean Algorithmic Trading Engine v2.0. Copyright 2023 QuantConnect Corporation.
  *
@@ -24,7 +24,7 @@ using QuantConnect.Data.UniverseSelection;
 namespace QuantConnect.Data.Fundamental
 {
     /// <summary>
-    /// Represent obligations of the company to deliver the specified security at the contracted price and, thereby, create a liability to purchase the security in the market at prevailing prices.
+    /// Financial liabilities held with the intent to trade for short term profit, including obligations to deliver securities sold short.
     /// </summary>
     public class SecuritySoldNotYetRepurchasedBalanceSheet : MultiPeriodField
     {
@@ -88,7 +88,7 @@ namespace QuantConnect.Data.Fundamental
         /// </summary>
         /// <param name="period">The requested period</param>
         /// <returns>The value for the period</returns>
-        public override double GetPeriodValue(string period) => FundamentalService.Get<double>(TimeProvider.GetUtcNow(), SecurityIdentifier, Enum.Parse<FundamentalProperty>($"FinancialStatements_BalanceSheet_SecuritySoldNotYetRepurchased_{ConvertPeriod(period)}"));
+        public override double GetPeriodValue(string period) => GetPropertyValue("FinancialStatements_BalanceSheet_SecuritySoldNotYetRepurchased", period);
 
         /// <summary>
         /// Creates a new empty instance

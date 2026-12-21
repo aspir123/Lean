@@ -1,4 +1,4 @@
-/*
+﻿/*
  * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
  * Lean Algorithmic Trading Engine v2.0. Copyright 2023 QuantConnect Corporation.
  *
@@ -43,7 +43,9 @@ namespace QuantConnect.Data.Fundamental
         /// Gets/sets the ThreeMonths period value for the field
         /// </summary>
         [JsonProperty("3M")]
-        public double ThreeMonths => FundamentalService.Get<double>(TimeProvider.GetUtcNow(), SecurityIdentifier, FundamentalProperty.OperationRatios_WorkingCapitalTurnoverRatio_ThreeMonths);
+        [Obsolete("WorkingCapitalTurnoverRatio.ThreeMonths was retired by Morningstar in 2026; use WorkingCapitalTurnoverRatio.OneYear.")]
+        [JsonIgnore]
+        public double ThreeMonths => throw new NotSupportedException("WorkingCapitalTurnoverRatio.ThreeMonths was retired by Morningstar in 2026; use WorkingCapitalTurnoverRatio.OneYear.");
 
         /// <summary>
         /// Returns true if the field contains a value for the default period
@@ -73,7 +75,7 @@ namespace QuantConnect.Data.Fundamental
         public override IReadOnlyDictionary<string, double> GetPeriodValues()
         {
             var result = new Dictionary<string, double>();
-            foreach (var kvp in new[] { new Tuple<string, double>("1Y",OneYear), new Tuple<string, double>("3M",ThreeMonths) })
+            foreach (var kvp in new[] { new Tuple<string, double>("1Y",OneYear) })
             {
                 if(!BaseFundamentalDataProvider.IsNone(typeof(double), kvp.Item2))
                 {
@@ -88,7 +90,7 @@ namespace QuantConnect.Data.Fundamental
         /// </summary>
         /// <param name="period">The requested period</param>
         /// <returns>The value for the period</returns>
-        public override double GetPeriodValue(string period) => FundamentalService.Get<double>(TimeProvider.GetUtcNow(), SecurityIdentifier, Enum.Parse<FundamentalProperty>($"OperationRatios_WorkingCapitalTurnoverRatio_{ConvertPeriod(period)}"));
+        public override double GetPeriodValue(string period) => GetPropertyValue("OperationRatios_WorkingCapitalTurnoverRatio", period);
 
         /// <summary>
         /// Creates a new empty instance

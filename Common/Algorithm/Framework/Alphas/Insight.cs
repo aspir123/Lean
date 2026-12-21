@@ -31,7 +31,14 @@ namespace QuantConnect.Algorithm.Framework.Alphas
     [JsonConverter(typeof(InsightJsonConverter))]
     public class Insight
     {
+        /// <summary>
+        /// Maximum length of an insight's tag and source model, longer ones are truncated
+        /// </summary>
+        public const int MaxTagLength = 200;
+
         private readonly IPeriodSpecification _periodSpecification;
+        private string _sourceModel;
+        private string _tag;
 
         /// <summary>
         /// Gets the unique identifier for this insight
@@ -46,7 +53,11 @@ namespace QuantConnect.Algorithm.Framework.Alphas
         /// <summary>
         /// Gets an identifier for the source model that generated this insight.
         /// </summary>
-        public string SourceModel { get; set; }
+        public string SourceModel
+        {
+            get => _sourceModel;
+            set => _sourceModel = value?.Truncate(MaxTagLength);
+        }
 
         /// <summary>
         /// Gets the utc time this insight was generated
@@ -123,7 +134,11 @@ namespace QuantConnect.Algorithm.Framework.Alphas
         /// <summary>
         /// The insight's tag containing additional information
         /// </summary>
-        public string Tag { get; protected set; }
+        public string Tag
+        {
+            get => _tag;
+            protected set => _tag = value?.Truncate(MaxTagLength);
+        }
 
         /// <summary>
         /// Determines whether or not this insight is considered expired at the specified <paramref name="utcTime"/>
@@ -535,7 +550,7 @@ namespace QuantConnect.Algorithm.Framework.Alphas
         }
 
         /// <summary>
-        /// computs the insight closing time from the given generated time and period
+        /// computes the insight closing time from the given generated time and period
         /// </summary>
         /// <param name="exchangeHours">The exchange hours of the insight's security</param>
         /// <param name="generatedTimeUtc">The insight's generated time in utc</param>
@@ -606,7 +621,7 @@ namespace QuantConnect.Algorithm.Framework.Alphas
 
         /// <summary>
         /// Distinguishes between the different ways an insight's period/close times can be specified
-        /// This was really only required since we can't properly acces certain data from within a static
+        /// This was really only required since we can't properly access certain data from within a static
         /// context (such as Insight.Price) or from within a constructor w/out requiring the users to properly
         /// fetch the required data and supply it as an argument.
         /// </summary>
@@ -732,7 +747,7 @@ namespace QuantConnect.Algorithm.Framework.Alphas
         }
 
         /// <summary>
-        /// Special case for insights where we do not know whats the
+        /// Special case for insights where we do not know what's the
         /// <see cref="Period"/> or <see cref="CloseTimeUtc"/>.
         /// </summary>
         private class EndOfTimeCloseTimePeriodSpecification : IPeriodSpecification

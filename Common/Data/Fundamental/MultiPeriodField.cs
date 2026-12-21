@@ -13,9 +13,11 @@
  * limitations under the License.
 */
 
+using System;
 using System.Linq;
 using Python.Runtime;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using QuantConnect.Data.UniverseSelection;
 
 namespace QuantConnect.Data.Fundamental
@@ -25,6 +27,8 @@ namespace QuantConnect.Data.Fundamental
     /// </summary>
     public abstract class MultiPeriodField<T> : ReusuableCLRObject
     {
+        private static readonly ConcurrentDictionary<(string Field, string Period), FundamentalProperty?> _properties = new();
+
         /// <summary>
         /// No Value
         /// </summary>
@@ -90,6 +94,23 @@ namespace QuantConnect.Data.Fundamental
         /// <param name="period">The requested period</param>
         /// <returns>The value for the period</returns>
         public abstract T GetPeriodValue(string period);
+
+        /// <summary>
+        /// Gets the value of the field's fundamental property for the requested period
+        /// </summary>
+        /// <param name="field">The field's fundamental property name without the period, such as OperationRatios_ROE</param>
+        /// <param name="period">The requested period</param>
+        /// <returns>The value for the period, or <see cref="NoValue"/> if the field has no such period</returns>
+        protected T GetPropertyValue(string field, string period)
+        {
+            var property = _properties.GetOrAdd((field, ConvertPeriod(period)),
+                static key => Enum.TryParse<FundamentalProperty>($"{key.Field}_{key.Period}", out var parsed) ? parsed : null);
+            if (property == null)
+            {
+                return NoValue;
+            }
+            return FundamentalService.Get<T>(TimeProvider.GetUtcNow(), SecurityIdentifier, property.Value);
+        }
 
         /// <summary>
         /// Gets the list of available period names for the field
@@ -191,6 +212,83 @@ namespace QuantConnect.Data.Fundamental
         {
             return (decimal)instance.Value;
         }
+
+#pragma warning disable CA2225 // Operator overloads have named alternates
+        /// <summary>
+        /// Adds the default values of two fields
+        /// </summary>
+        public static decimal operator +(MultiPeriodField left, MultiPeriodField right) => (decimal)left.Value + (decimal)right.Value;
+
+        /// <summary>
+        /// Subtracts the right field's default value from the left field's default value
+        /// </summary>
+        public static decimal operator -(MultiPeriodField left, MultiPeriodField right) => (decimal)left.Value - (decimal)right.Value;
+
+        /// <summary>
+        /// Multiplies the default values of two fields
+        /// </summary>
+        public static decimal operator *(MultiPeriodField left, MultiPeriodField right) => (decimal)left.Value * (decimal)right.Value;
+
+        /// <summary>
+        /// Divides the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator /(MultiPeriodField left, MultiPeriodField right) => (decimal)left.Value / (decimal)right.Value;
+
+        /// <summary>
+        /// Computes the remainder of dividing the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator %(MultiPeriodField left, MultiPeriodField right) => (decimal)left.Value % (decimal)right.Value;
+
+        /// <summary>
+        /// Adds the default values of a double and a long backed field
+        /// </summary>
+        public static decimal operator +(MultiPeriodField left, MultiPeriodFieldLong right) => (decimal)left.Value + right.Value;
+
+        /// <summary>
+        /// Adds the default values of a long and a double backed field
+        /// </summary>
+        public static decimal operator +(MultiPeriodFieldLong left, MultiPeriodField right) => left.Value + (decimal)right.Value;
+
+        /// <summary>
+        /// Subtracts the right field's default value from the left field's default value
+        /// </summary>
+        public static decimal operator -(MultiPeriodField left, MultiPeriodFieldLong right) => (decimal)left.Value - right.Value;
+
+        /// <summary>
+        /// Subtracts the right field's default value from the left field's default value
+        /// </summary>
+        public static decimal operator -(MultiPeriodFieldLong left, MultiPeriodField right) => left.Value - (decimal)right.Value;
+
+        /// <summary>
+        /// Multiplies the default values of a double and a long backed field
+        /// </summary>
+        public static decimal operator *(MultiPeriodField left, MultiPeriodFieldLong right) => (decimal)left.Value * right.Value;
+
+        /// <summary>
+        /// Multiplies the default values of a long and a double backed field
+        /// </summary>
+        public static decimal operator *(MultiPeriodFieldLong left, MultiPeriodField right) => left.Value * (decimal)right.Value;
+
+        /// <summary>
+        /// Divides the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator /(MultiPeriodField left, MultiPeriodFieldLong right) => (decimal)left.Value / right.Value;
+
+        /// <summary>
+        /// Divides the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator /(MultiPeriodFieldLong left, MultiPeriodField right) => left.Value / (decimal)right.Value;
+
+        /// <summary>
+        /// Computes the remainder of dividing the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator %(MultiPeriodField left, MultiPeriodFieldLong right) => (decimal)left.Value % right.Value;
+
+        /// <summary>
+        /// Computes the remainder of dividing the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator %(MultiPeriodFieldLong left, MultiPeriodField right) => left.Value % (decimal)right.Value;
+#pragma warning restore CA2225 // Operator overloads have named alternates
     }
 
     /// <summary>
@@ -221,5 +319,32 @@ namespace QuantConnect.Data.Fundamental
         {
             return (decimal)instance.Value;
         }
+
+#pragma warning disable CA2225 // Operator overloads have named alternates
+        /// <summary>
+        /// Adds the default values of two fields
+        /// </summary>
+        public static decimal operator +(MultiPeriodFieldLong left, MultiPeriodFieldLong right) => (decimal)left.Value + right.Value;
+
+        /// <summary>
+        /// Subtracts the right field's default value from the left field's default value
+        /// </summary>
+        public static decimal operator -(MultiPeriodFieldLong left, MultiPeriodFieldLong right) => (decimal)left.Value - right.Value;
+
+        /// <summary>
+        /// Multiplies the default values of two fields
+        /// </summary>
+        public static decimal operator *(MultiPeriodFieldLong left, MultiPeriodFieldLong right) => (decimal)left.Value * right.Value;
+
+        /// <summary>
+        /// Divides the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator /(MultiPeriodFieldLong left, MultiPeriodFieldLong right) => (decimal)left.Value / right.Value;
+
+        /// <summary>
+        /// Computes the remainder of dividing the left field's default value by the right field's default value
+        /// </summary>
+        public static decimal operator %(MultiPeriodFieldLong left, MultiPeriodFieldLong right) => (decimal)left.Value % right.Value;
+#pragma warning restore CA2225 // Operator overloads have named alternates
     }
 }

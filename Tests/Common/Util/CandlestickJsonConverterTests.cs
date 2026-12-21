@@ -39,7 +39,7 @@ namespace QuantConnect.Tests.Common.Util
         }
 
         [Test]
-        public void BackwardsCompatility()
+        public void BackwardsCompatibility()
         {
             var dateTime = new DateTime(2023, 08, 01, 12, 11, 10);
             var chartPoint = new ChartPoint(dateTime, 100);
@@ -52,6 +52,12 @@ namespace QuantConnect.Tests.Common.Util
             Assert.AreEqual(chartPoint.y, result.High);
             Assert.AreEqual(chartPoint.y, result.Low);
             Assert.AreEqual(chartPoint.y, result.Close);
+        }
+
+        [Test]
+        public void DeserializeNullReturnsNull()
+        {
+            Assert.IsNull(JsonConvert.DeserializeObject<Candlestick>("null"));
         }
     }
 }

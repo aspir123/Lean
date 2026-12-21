@@ -1,4 +1,4 @@
-/*
+﻿/*
  * QUANTCONNECT.COM - Democratizing Finance, Empowering Individuals.
  * Lean Algorithmic Trading Engine v2.0. Copyright 2023 QuantConnect Corporation.
  *
@@ -43,7 +43,9 @@ namespace QuantConnect.Data.Fundamental
         /// Gets/sets the ThreeMonths period value for the field
         /// </summary>
         [JsonProperty("3M")]
-        public double ThreeMonths => FundamentalService.Get<double>(TimeProvider.GetUtcNow(), SecurityIdentifier, FundamentalProperty.EarningRatios_EquityPerShareGrowth_ThreeMonths);
+        [Obsolete("EquityPerShareGrowth.ThreeMonths was retired by Morningstar in 2026; use EquityPerShareGrowth.OneYear (also available: ThreeYears, FiveYears).")]
+        [JsonIgnore]
+        public double ThreeMonths => throw new NotSupportedException("EquityPerShareGrowth.ThreeMonths was retired by Morningstar in 2026; use EquityPerShareGrowth.OneYear (also available: ThreeYears, FiveYears).");
 
         /// <summary>
         /// Gets/sets the ThreeYears period value for the field
@@ -85,7 +87,7 @@ namespace QuantConnect.Data.Fundamental
         public override IReadOnlyDictionary<string, double> GetPeriodValues()
         {
             var result = new Dictionary<string, double>();
-            foreach (var kvp in new[] { new Tuple<string, double>("1Y",OneYear), new Tuple<string, double>("3M",ThreeMonths), new Tuple<string, double>("3Y",ThreeYears), new Tuple<string, double>("5Y",FiveYears) })
+            foreach (var kvp in new[] { new Tuple<string, double>("1Y",OneYear), new Tuple<string, double>("3Y",ThreeYears), new Tuple<string, double>("5Y",FiveYears) })
             {
                 if(!BaseFundamentalDataProvider.IsNone(typeof(double), kvp.Item2))
                 {
@@ -100,7 +102,7 @@ namespace QuantConnect.Data.Fundamental
         /// </summary>
         /// <param name="period">The requested period</param>
         /// <returns>The value for the period</returns>
-        public override double GetPeriodValue(string period) => FundamentalService.Get<double>(TimeProvider.GetUtcNow(), SecurityIdentifier, Enum.Parse<FundamentalProperty>($"EarningRatios_EquityPerShareGrowth_{ConvertPeriod(period)}"));
+        public override double GetPeriodValue(string period) => GetPropertyValue("EarningRatios_EquityPerShareGrowth", period);
 
         /// <summary>
         /// Creates a new empty instance

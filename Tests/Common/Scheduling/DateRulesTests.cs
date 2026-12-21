@@ -315,6 +315,151 @@ namespace QuantConnect.Tests.Common.Scheduling
         }
 
         [Test]
+        public void StartOfQuarterNoSymbol()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterStart();
+            var dates = rule.GetDates(new DateTime(2000, 01, 01), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(4, dates.Count);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    new DateTime(2000, 1, 1),
+                    new DateTime(2000, 4, 1),
+                    new DateTime(2000, 7, 1),
+                    new DateTime(2000, 10, 1)
+                },
+                dates);
+        }
+
+        [Test]
+        public void StartOfQuarterNoSymbolMidQuarterStart()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterStart();
+            var dates = rule.GetDates(new DateTime(2000, 02, 15), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(3, dates.Count);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    new DateTime(2000, 4, 1),
+                    new DateTime(2000, 7, 1),
+                    new DateTime(2000, 10, 1)
+                },
+                dates);
+        }
+
+        [Test]
+        public void StartOfQuarterNoSymbolWithOffset()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterStart(5);
+            var dates = rule.GetDates(new DateTime(2000, 01, 01), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(4, dates.Count);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    new DateTime(2000, 1, 6),
+                    new DateTime(2000, 4, 6),
+                    new DateTime(2000, 7, 6),
+                    new DateTime(2000, 10, 6)
+                },
+                dates);
+        }
+
+        [Test]
+        public void StartOfQuarterWithSymbol()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterStart(Symbols.SPY);
+            var dates = rule.GetDates(new DateTime(2000, 01, 01), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(4, dates.Count);
+            foreach (var date in dates)
+            {
+                Assert.AreNotEqual(DayOfWeek.Saturday, date.DayOfWeek);
+                Assert.AreNotEqual(DayOfWeek.Sunday, date.DayOfWeek);
+                Assert.Contains(date.Month, new[] { 1, 4, 7, 10 });
+                Assert.IsTrue(date.Day <= 3);
+            }
+        }
+
+        [Test]
+        public void EndOfQuarterNoSymbol()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterEnd();
+            var dates = rule.GetDates(new DateTime(2000, 01, 01), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(4, dates.Count);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    new DateTime(2000, 3, 31),
+                    new DateTime(2000, 6, 30),
+                    new DateTime(2000, 9, 30),
+                    new DateTime(2000, 12, 31)
+                },
+                dates);
+        }
+
+        [Test]
+        public void EndOfQuarterNoSymbolWithOffset()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterEnd(5);
+            var dates = rule.GetDates(new DateTime(2000, 01, 01), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(4, dates.Count);
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    new DateTime(2000, 3, 26),
+                    new DateTime(2000, 6, 25),
+                    new DateTime(2000, 9, 25),
+                    new DateTime(2000, 12, 26)
+                },
+                dates);
+        }
+
+        [Test]
+        public void EndOfQuarterWithSymbol()
+        {
+            var rules = GetDateRules();
+            var rule = rules.QuarterEnd(Symbols.SPY);
+            var dates = rule.GetDates(new DateTime(2000, 01, 01), new DateTime(2000, 12, 31)).ToList();
+
+            Assert.AreEqual(4, dates.Count);
+            foreach (var date in dates)
+            {
+                Assert.AreNotEqual(DayOfWeek.Saturday, date.DayOfWeek);
+                Assert.AreNotEqual(DayOfWeek.Sunday, date.DayOfWeek);
+                Assert.Contains(date.Month, new[] { 3, 6, 9, 12 });
+            }
+        }
+
+        [TestCase(-1)]
+        [TestCase(93)]
+        public void QuarterStartOffsetOutOfRangeThrows(int offset)
+        {
+            var rules = GetDateRules();
+            Assert.Throws<ArgumentOutOfRangeException>(() => rules.QuarterStart(offset));
+            Assert.Throws<ArgumentOutOfRangeException>(() => rules.QuarterStart(Symbols.SPY, offset));
+        }
+
+        [TestCase(-1)]
+        [TestCase(93)]
+        public void QuarterEndOffsetOutOfRangeThrows(int offset)
+        {
+            var rules = GetDateRules();
+            Assert.Throws<ArgumentOutOfRangeException>(() => rules.QuarterEnd(offset));
+            Assert.Throws<ArgumentOutOfRangeException>(() => rules.QuarterEnd(Symbols.SPY, offset));
+        }
+
+        [Test]
         public void StartOfYearNoSymbol()
         {
             var rules = GetDateRules();
@@ -716,6 +861,33 @@ namespace QuantConnect.Tests.Common.Scheduling
             {
                 Assert.AreEqual(new DateTime(2000, 1, 6), dates.First());
             }
+        }
+
+        [Test]
+        public void SymbolRulesUseTheTradingDayOfSessionsThatStartTheEveningBefore()
+        {
+            // from December 2026 US equities open Sunday at 21:00, which is the start of Monday's session: Sunday isn't a trading day
+            var rules = GetDateRules();
+            var start = new DateTime(2027, 1, 11);
+            var end = new DateTime(2027, 1, 31);
+
+            // Martin Luther King day is Monday the 18th and trading resumes that evening, the week starts with Tuesday's session
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 1, 11), new DateTime(2027, 1, 19), new DateTime(2027, 1, 25) },
+                rules.WeekStart(Symbols.SPY).GetDates(start, end));
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 1, 12), new DateTime(2027, 1, 20), new DateTime(2027, 1, 26) },
+                rules.WeekStart(Symbols.SPY, 1).GetDates(start, end));
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 1, 15), new DateTime(2027, 1, 22), new DateTime(2027, 1, 29) },
+                rules.WeekEnd(Symbols.SPY).GetDates(start, end));
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 1, 15), new DateTime(2027, 1, 19), new DateTime(2027, 1, 20) },
+                rules.EveryDay(Symbols.SPY, extendedMarketHours: true).GetDates(new DateTime(2027, 1, 15), new DateTime(2027, 1, 20)));
+
+            // August starts on a Sunday, January ends on one and May ends on Memorial day
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 8, 2) },
+                rules.MonthStart(Symbols.SPY).GetDates(new DateTime(2027, 8, 1), new DateTime(2027, 8, 31)));
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 1, 29) },
+                rules.MonthEnd(Symbols.SPY).GetDates(new DateTime(2027, 1, 1), new DateTime(2027, 1, 31)));
+            CollectionAssert.AreEqual(new[] { new DateTime(2027, 5, 28) },
+                rules.MonthEnd(Symbols.SPY).GetDates(new DateTime(2027, 5, 1), new DateTime(2027, 5, 31)));
         }
 
         [TestCase(5)] // Monday + 5 = Saturday

@@ -26,6 +26,7 @@ using QuantConnect.Lean.Engine.TransactionHandlers;
 using QuantConnect.Logging;
 using QuantConnect.Packets;
 using QuantConnect.Securities;
+using QuantConnect.Securities.Option;
 using QuantConnect.Util;
 using System;
 using System.Collections.Generic;
@@ -219,18 +220,26 @@ namespace QuantConnect.Report
         {
             // Handles the conversion of Symbol to Security for us.
             var looper = new PortfolioLooper(0, new List<Order>(), resolution);
-            var securities = new List<Security>();
-
-            looper.Algorithm.SetStartDate(start);
-            looper.Algorithm.SetEndDate(end);
-
-            foreach (var symbol in symbols)
+            try
             {
-                var configs = looper.Algorithm.SubscriptionManager.SubscriptionDataConfigService.Add(symbol, resolution, false, false);
-                securities.Add(looper.Algorithm.Securities.CreateSecurity(symbol, configs));
-            }
+                var securities = new List<Security>();
 
-            return GetHistory(looper.Algorithm, securities, resolution);
+                looper.Algorithm.SetStartDate(start);
+                looper.Algorithm.SetEndDate(end);
+
+                foreach (var symbol in symbols)
+                {
+                    var configs = looper.Algorithm.SubscriptionManager.SubscriptionDataConfigService.Add(symbol, resolution, false, false);
+                    securities.Add(looper.Algorithm.Securities.CreateSecurity(symbol, configs));
+                }
+
+                return GetHistory(looper.Algorithm, securities, resolution);
+            }
+            finally
+            {
+                // the history is already materialized. Until disposed, the result handler thread keeps the looper algorithm alive
+                looper.DisposeSafely();
+            }
         }
 
         /// <summary>
@@ -275,7 +284,6 @@ namespace QuantConnect.Report
                 previousOrderId = order.Id;
             }
 
-            PortfolioLooper looper = null;
             PointInTimePortfolio prev = null;
             foreach (var deploymentOrders in portfolioDeployments)
             {
@@ -300,12 +308,19 @@ namespace QuantConnect.Report
                 }
 
                 // For every deployment, we want to start fresh.
-                looper = new PortfolioLooper(deployment.LastValue(), deploymentOrders, algorithmConfiguration: algorithmConfiguration);
-
-                foreach (var portfolio in looper.ProcessOrders(deploymentOrders))
+                var looper = new PortfolioLooper(deployment.LastValue(), deploymentOrders, algorithmConfiguration: algorithmConfiguration);
+                try
                 {
-                    prev = portfolio;
-                    yield return portfolio;
+                    foreach (var portfolio in looper.ProcessOrders(deploymentOrders))
+                    {
+                        prev = portfolio;
+                        yield return portfolio;
+                    }
+                }
+                finally
+                {
+                    // dispose every deployment's looper, also on failure, its result handler thread keeps the algorithm alive until disposed
+                    looper.DisposeSafely();
                 }
             }
 
@@ -313,8 +328,31 @@ namespace QuantConnect.Report
             {
                 yield return new PointInTimePortfolio(prev, equityCurve.LastKey());
             }
+        }
 
-            looper.DisposeSafely();
+        /// <summary>
+        /// Sets the underlying price a cash exercise settles at: its last known price at the fill time.
+        /// An exercise the backtest recorded as out of the money, or one without any price, pays nothing.
+        /// </summary>
+        private void SetSettlementPrice(Option option, Order order, DateTime fillTimeUtc)
+        {
+            BaseData settlementPrice = null;
+            // the exercise order's price is the strike when it was in the money, zero otherwise
+            if (order.Price != 0)
+            {
+                // history ends at the algorithm's time, the order's submission until now
+                Algorithm.SetDateTime(fillTimeUtc);
+                settlementPrice = Algorithm.GetLastKnownPrices(option.Underlying.Symbol).LastOrDefault();
+                if (settlementPrice == null)
+                {
+                    Log.Error($"PortfolioLooper.SetSettlementPrice(): No {option.Underlying.Symbol} price before {fillTimeUtc} UTC " +
+                        $"to settle the exercise of {option.Symbol}, it is settled with no payout");
+                }
+            }
+
+            // at the strike, the contract has no intrinsic value
+            var strike = option.ScaledStrikePrice;
+            option.Underlying.SetMarketPrice(settlementPrice ?? new TradeBar(fillTimeUtc, option.Underlying.Symbol, strike, strike, strike, strike, 0));
         }
 
         /// <summary>
@@ -367,8 +405,14 @@ namespace QuantConnect.Report
                 // For most asset types this might be enough as well, but there is the
                 // possibility that some trades might get filtered, so we cover that
                 // case by setting the market price via Tick as well.
-                orderSecurity.SetMarketPrice(tradeBar);
-                orderSecurity.SetMarketPrice(tick);
+                // A cash exercise order's price is the strike, not the contract's market price.
+                var cashExercisedOption = order.Type == OrderType.OptionExercise
+                    && orderSecurity is Option { ExerciseSettlement: SettlementType.Cash } option ? option : null;
+                if (cashExercisedOption == null)
+                {
+                    orderSecurity.SetMarketPrice(tradeBar);
+                    orderSecurity.SetMarketPrice(tick);
+                }
 
                 // Check if we have a base currency (i.e. forex or crypto that requires currency conversion)
                 // to ensure the proper conversion rate is set for them
@@ -403,8 +447,16 @@ namespace QuantConnect.Report
                 // calculate on stale data.
                 Algorithm.Portfolio.InvalidateTotalPortfolioValue();
 
+                var fillPrice = order.Price;
+                if (cashExercisedOption != null)
+                {
+                    // as in the exercise model, the contract closes at no price and the settlement pays its intrinsic value
+                    fillPrice = 0;
+                    SetSettlementPrice(cashExercisedOption, order, lastFillTime);
+                }
+
                 var ticket = order.ToOrderTicket(Algorithm.Transactions);
-                var orderEvent = new OrderEvent(order, order.Time, Orders.Fees.OrderFee.Zero) { FillPrice = order.Price, FillQuantity = order.Quantity, Ticket = ticket };
+                var orderEvent = new OrderEvent(order, order.Time, Orders.Fees.OrderFee.Zero) { FillPrice = fillPrice, FillQuantity = order.Quantity, Ticket = ticket };
 
                 // Process the order
                 Algorithm.Portfolio.ProcessFills(new List<OrderEvent> { orderEvent });

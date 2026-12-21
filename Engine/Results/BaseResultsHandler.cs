@@ -248,6 +248,16 @@ namespace QuantConnect.Lean.Engine.Results
         protected Dictionary<string, string> State { get; set; }
 
         /// <summary>
+        /// Deployment details shared with the user and the algorithm, see <see cref="AddDeploymentDetail"/>
+        /// </summary>
+        private readonly Dictionary<string, string> _deploymentDetails = new();
+
+        /// <summary>
+        /// Read only view of the deployment details, see <see cref="AddDeploymentDetail"/>. Shared with the algorithm
+        /// </summary>
+        public ReadOnlyExtendedDictionary<string, string> DeploymentDetails { get; }
+
+        /// <summary>
         /// The handler responsible for communicating messages to listeners
         /// </summary>
         protected IMessagingHandler MessagingHandler { get; set; }
@@ -306,6 +316,17 @@ namespace QuantConnect.Lean.Engine.Results
         protected IMapFileProvider MapFileProvider { get; set; }
 
         /// <summary>
+        /// The tool tracking the engine's performance counters, used by the in-run
+        /// algorithm speed analysis. May be null when the host doesn't track performance.
+        /// </summary>
+        protected PerformanceTrackingTool PerformanceTrackingTool { get; set; }
+
+        /// <summary>
+        /// The data monitor tracking the data requests. May be null when the host doesn't monitor data requests.
+        /// </summary>
+        protected IDataMonitor DataMonitor { get; set; }
+
+        /// <summary>
         /// Creates a new instance
         /// </summary>
         protected BaseResultsHandler()
@@ -319,6 +340,8 @@ namespace QuantConnect.Lean.Engine.Results
 
             Messages = new ConcurrentQueue<Packet>();
             RuntimeStatistics = new Dictionary<string, string>();
+            // same instance, so any entries added later are visible through the view
+            DeploymentDetails = new ReadOnlyExtendedDictionary<string, string>(_deploymentDetails, copy: false);
             StartTime = DateTime.UtcNow;
             CompileId = "";
             AlgorithmId = "";
@@ -497,6 +520,8 @@ namespace QuantConnect.Lean.Engine.Results
             _updateRunner.Start();
             State["Hostname"] = _hostName;
             MapFileProvider = parameters.MapFileProvider;
+            PerformanceTrackingTool = parameters.PerformanceTrackingTool;
+            DataMonitor = parameters.DataMonitor;
 
             SerializerSettings = new()
             {
@@ -513,7 +538,7 @@ namespace QuantConnect.Lean.Engine.Results
         }
 
         /// <summary>
-        /// Set the Algorithm instance for ths result.
+        /// Set the Algorithm instance for this result.
         /// </summary>
         /// <param name="algorithm">Algorithm we're working on.</param>
         /// <param name="startingPortfolioValue">Algorithm starting capital for statistics calculations</param>
@@ -533,6 +558,38 @@ namespace QuantConnect.Lean.Engine.Results
             // Wire algorithm name and tags updates
             algorithm.NameUpdated += (sender, name) => AlgorithmNameUpdated(name);
             algorithm.TagsUpdated += (sender, tags) => AlgorithmTagsUpdated(tags);
+        }
+
+        /// <summary>
+        /// Adds or updates a deployment detail entry. Key value pairs the brokerage, data queue handler or any other component
+        /// wants to share with the user, through the results, and the algorithm, for example account information.
+        /// Sensitive data, like credentials, should never be added
+        /// </summary>
+        /// <param name="key">The deployment detail key</param>
+        /// <param name="value">The deployment detail value</param>
+        public virtual void AddDeploymentDetail(string key, string value)
+        {
+            if (string.IsNullOrEmpty(key))
+            {
+                return;
+            }
+            lock (_deploymentDetails)
+            {
+                _deploymentDetails[key] = value ?? string.Empty;
+            }
+        }
+
+        /// <summary>
+        /// Creates the algorithm configuration to include in the results, taking a snapshot of the current deployment details
+        /// </summary>
+        /// <param name="backtestNodePacket">The associated backtest node packet if any</param>
+        /// <returns>A new <see cref="AlgorithmConfiguration"/> instance</returns>
+        protected AlgorithmConfiguration CreateAlgorithmConfiguration(BacktestNodePacket backtestNodePacket = null)
+        {
+            lock (_deploymentDetails)
+            {
+                return AlgorithmConfiguration.Create(Algorithm, backtestNodePacket);
+            }
         }
 
         /// <summary>
@@ -652,6 +709,38 @@ namespace QuantConnect.Lean.Engine.Results
         /// <remarks>Useful so that live trading implementation can freeze the returned value if there is no user exchange open
         /// so we ignore extended market hours updates</remarks>
         protected decimal GetPortfolioValue() => _portfolioValue.Value;
+
+        /// <summary>
+        /// Event fired when the algorithm's warm-up period finishes, right before the algorithm's
+        /// <see cref="IAlgorithm.OnWarmupFinished"/> callback is triggered.
+        /// Re-captures the starting portfolio value and dependent baselines, since the value captured
+        /// at setup time used currency conversion rates seeded at the warm-up start
+        /// </summary>
+        public virtual void OnWarmupFinished()
+        {
+            // warm-up has brought the currency conversion rates up to date, so now both holdings prices
+            // and conversion rates are current and we can capture the real starting portfolio value
+            UpdatePortfolioValues(Algorithm.UtcTime, force: true);
+            var currentPortfolioValue = GetPortfolioValue();
+            // only reassign values that actually changed, so unchanged ones keep their original decimal
+            // scale and their statistics string representation
+            if (CumulativeMaxPortfolioValue != currentPortfolioValue)
+            {
+                CumulativeMaxPortfolioValue = currentPortfolioValue;
+            }
+            if (DailyPortfolioValue != currentPortfolioValue)
+            {
+                DailyPortfolioValue = currentPortfolioValue;
+            }
+            if (StartingPortfolioValue != currentPortfolioValue)
+            {
+                StartingPortfolioValue = currentPortfolioValue;
+                // discard any equity bar built during warm-up so the first sample opens at the re-captured value
+                CurrentAlgorithmEquity = null;
+                Log.Trace($"{GetType().Name}.OnWarmupFinished(): " +
+                    $"Re-captured starting portfolio value after warm-up: {StartingPortfolioValue.ToStringInvariant()}");
+            }
+        }
 
         /// <summary>
         /// Gets the current benchmark value
@@ -911,6 +1000,169 @@ namespace QuantConnect.Lean.Engine.Results
             string unit = "$");
 
         /// <summary>
+        /// Maximum length of the names, units and tooltips of the charts, longer ones are truncated
+        /// </summary>
+        public const int MaxChartTextLength = 200;
+
+        /// <summary>
+        /// Gets the series the update belongs to, adding it to the chart if it isn't there yet, and limits the length of their text
+        /// </summary>
+        /// <param name="chart">The chart the series belongs to</param>
+        /// <param name="name">The name of the series</param>
+        /// <param name="update">The series holding the new points</param>
+        /// <returns>The series of the chart</returns>
+        protected static BaseSeries GetOrAddSeries(Chart chart, string name, BaseSeries update)
+        {
+            foreach (var point in update.Values)
+            {
+                if (point is ScatterChartPoint scatterPoint)
+                {
+                    scatterPoint.Tooltip = scatterPoint.Tooltip?.Truncate(MaxChartTextLength);
+                }
+            }
+
+            if (!chart.Series.TryGetValue(name, out var series))
+            {
+                series = chart.TryAddAndGetSeries(name, update);
+                series.Name = name;
+                series.Unit = series.Unit?.Truncate(MaxChartTextLength);
+                series.IndexName = series.IndexName?.Truncate(MaxChartTextLength);
+                series.Tooltip = series.Tooltip?.Truncate(MaxChartTextLength);
+            }
+            return series;
+        }
+
+        private bool _runtimeStatisticRejectedWarningSent;
+        private bool _summaryStatisticRejectedWarningSent;
+
+        /// <summary>
+        /// Maximum number of runtime statistics, and of custom summary statistics
+        /// </summary>
+        public const int MaxRuntimeStatisticsCount = 50;
+
+        /// <summary>
+        /// Maximum length of a runtime or custom summary statistic key and value
+        /// </summary>
+        public const int MaxRuntimeStatisticLength = 200;
+
+        /// <summary>
+        /// Stores a runtime statistic, enforcing the configured count, length and format limits.
+        /// Callers must hold the <see cref="RuntimeStatistics"/> lock.
+        /// </summary>
+        /// <param name="key">Runtime headline statistic name</param>
+        /// <param name="value">Runtime headline statistic value</param>
+        /// <returns>True if the statistic was stored</returns>
+        protected bool TrySetRuntimeStatistic(string key, string value)
+        {
+            return TrySetStatistic(RuntimeStatistics, "Runtime", key, value, ref _runtimeStatisticRejectedWarningSent);
+        }
+
+        /// <summary>
+        /// Stores a statistic, enforcing the configured count, length and format limits.
+        /// </summary>
+        private bool TrySetStatistic(IDictionary<string, string> statistics, string type, string key, string value, ref bool rejectedWarningSent)
+        {
+            if (string.IsNullOrEmpty(key))
+            {
+                return false;
+            }
+            value ??= string.Empty;
+
+            if (key.Length > MaxRuntimeStatisticLength)
+            {
+                key = key.Substring(0, MaxRuntimeStatisticLength);
+            }
+            if (value.Length > MaxRuntimeStatisticLength)
+            {
+                value = value.Substring(0, MaxRuntimeStatisticLength);
+            }
+
+            if (IsEncodedStatistic(key) || IsEncodedStatistic(value))
+            {
+                SendStatisticRejectedWarning(ref rejectedWarningSent, $"{type} statistic '{key}' was ignored: encoded values are not supported, statistics must be human readable text.");
+                return false;
+            }
+
+            if (!statistics.ContainsKey(key) && statistics.Count >= MaxRuntimeStatisticsCount)
+            {
+                SendStatisticRejectedWarning(ref rejectedWarningSent, $"{type} statistic '{key}' was ignored: exceeded maximum {type.ToLowerInvariant()} statistics count, new statistics will be ignored. Limit is currently set at {MaxRuntimeStatisticsCount}.");
+                return false;
+            }
+
+            statistics[key] = value;
+            return true;
+        }
+
+        /// <summary>
+        /// Sends a one time debug message to the algorithm when a statistic is rejected
+        /// </summary>
+        private void SendStatisticRejectedWarning(ref bool rejectedWarningSent, string message)
+        {
+            if (rejectedWarningSent)
+            {
+                return;
+            }
+            rejectedWarningSent = true;
+
+            if (this is IResultHandler resultHandler)
+            {
+                resultHandler.DebugMessage(message);
+            }
+            else
+            {
+                Log.Trace($"BaseResultsHandler.TrySetStatistic(): {message}");
+            }
+        }
+
+        /// <summary>
+        /// Determines whether the given text looks like an encoded blob (base64 or hexadecimal) rather than a human readable statistic
+        /// </summary>
+        private static bool IsEncodedStatistic(string text)
+        {
+            const int minimumLength = 16;
+            if (text.Length < minimumLength)
+            {
+                return false;
+            }
+
+            var isHex = true;
+            var hasUpper = false;
+            var hasLower = false;
+            var hasDigit = false;
+            var hasLetter = false;
+            foreach (var c in text)
+            {
+                if (char.IsUpper(c))
+                {
+                    hasUpper = true;
+                    hasLetter = true;
+                }
+                else if (char.IsLower(c))
+                {
+                    hasLower = true;
+                    hasLetter = true;
+                }
+                else if (char.IsDigit(c))
+                {
+                    hasDigit = true;
+                }
+                else if (c != '+' && c != '/' && c != '=' && c != '-' && c != '_')
+                {
+                    // whitespace, punctuation, currency symbols, etc. => human readable
+                    return false;
+                }
+
+                if (isHex && !Uri.IsHexDigit(c))
+                {
+                    isHex = false;
+                }
+            }
+
+            // a plain number is fine, hex needs at least one letter; base64 mixes cases and digits
+            return (isHex && hasLetter) || (hasUpper && hasLower && hasDigit);
+        }
+
+        /// <summary>
         /// Gets the algorithm runtime statistics
         /// </summary>
         protected SortedDictionary<string, string> GetAlgorithmRuntimeStatistics(Dictionary<string, string> summary, CapacityEstimate capacityEstimate = null)
@@ -951,6 +1203,10 @@ namespace QuantConnect.Lean.Engine.Results
         {
             State["RuntimeError"] = error;
             State["StackTrace"] = stack;
+            if (Algorithm != null && Algorithm.RunTimeError == null && !string.IsNullOrEmpty(error))
+            {
+                Algorithm.SetRuntimeError(new Exception(error), nameof(IResultHandler.RuntimeError));
+            }
         }
 
         /// <summary>
@@ -1118,6 +1374,18 @@ namespace QuantConnect.Lean.Engine.Results
         }
 
         /// <summary>
+        /// Prefixes the given message with the algorithm time, matching the format used by
+        /// the algorithm's own log messages (see <see cref="IAlgorithm.Log"/>). Used to normalize
+        /// the timestamp across all algorithm logs and messages.
+        /// </summary>
+        /// <param name="message">The message to format</param>
+        /// <returns>The message prefixed with the algorithm time, or the original message if the algorithm is not yet available</returns>
+        protected string FormatMessage(string message)
+        {
+            return Algorithm != null ? message.PrefixWithAlgorithmTime(Algorithm.Time) : message;
+        }
+
+        /// <summary>
         /// Save an algorithm message to the log store. Uses a different timestamped method of adding messaging to interweve debug and logging messages.
         /// </summary>
         /// <param name="message">String message to store</param>
@@ -1166,7 +1434,7 @@ namespace QuantConnect.Lean.Engine.Results
                         {
                             _packetDroppedWarning = true;
                             // this shouldn't happen in most cases, queue limit is high and consumed often but just in case let's not silently drop packets without a warning
-                            Messages.Enqueue(new HandledErrorPacket(AlgorithmId, "Your algorithm messaging has been rate limited to prevent browser flooding."));
+                            Messages.Enqueue(new HandledErrorPacket(AlgorithmId, FormatMessage("Your algorithm messaging has been rate limited to prevent browser flooding.")));
                         }
                         //if too many in the queue already skip the logging and drop the messages
                         continue;
@@ -1193,13 +1461,16 @@ namespace QuantConnect.Lean.Engine.Results
         }
 
         /// <summary>
-        /// Sets or updates a custom summary statistic
+        /// Sets or updates a custom summary statistic, enforcing the same limits as for the runtime statistics
         /// </summary>
         /// <param name="name">The statistic name</param>
         /// <param name="value">The statistic value</param>
         protected void SummaryStatistic(string name, string value)
         {
-            _customSummaryStatistics.AddOrUpdate(name, value);
+            lock (_customSummaryStatistics)
+            {
+                TrySetStatistic(_customSummaryStatistics, "Summary", name, value, ref _summaryStatisticRejectedWarningSent);
+            }
         }
 
         /// <summary>

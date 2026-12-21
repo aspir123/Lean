@@ -26,10 +26,40 @@ namespace QuantConnect.Tests.Common.Orders
     {
         private DateTime _requestTime = new DateTime(2022, 08, 25, 15, 0, 0);
 
+        [TearDown]
+        public void TearDown()
+        {
+            Messages.SetAlgorithmLanguage(Language.CSharp);
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("Pepe")]
+        [TestCase(OrderRequest.MaxTagLength)]
+        [TestCase(OrderRequest.MaxTagLength + 1)]
+        public void LimitsTagLength(object tagOrLength)
+        {
+            var tag = tagOrLength is int length ? new string('a', length) : (string)tagOrLength;
+            var expectedTag = tag?.Length > OrderRequest.MaxTagLength ? tag.Substring(0, OrderRequest.MaxTagLength) : tag;
+
+            var submitRequest = new SubmitOrderRequest(OrderType.Market, SecurityType.Equity, Symbols.AAPL, 1000, 0, 0, _requestTime, tag);
+            var order = Order.CreateOrder(submitRequest);
+            Assert.AreEqual(expectedTag, submitRequest.Tag);
+            Assert.AreEqual(expectedTag, order.Tag);
+
+            order = Order.CreateOrder(new SubmitOrderRequest(OrderType.Market, SecurityType.Equity, Symbols.AAPL, 1000, 0, 0, _requestTime, "Original"));
+            var updateRequest = new UpdateOrderRequest(_requestTime, order.Id, new UpdateOrderFields { Tag = tag });
+            order.ApplyUpdateOrderRequest(updateRequest);
+            Assert.AreEqual(expectedTag, updateRequest.Tag);
+            Assert.AreEqual(expectedTag ?? "Original", order.Tag);
+
+            Assert.AreEqual(expectedTag, new CancelOrderRequest(_requestTime, order.Id, tag).Tag);
+        }
+
         [Test]
         public void TestInvalidUpdateOrderId()
         {
-            var updateFields = new UpdateOrderFields { Quantity = 99, Tag = "Pepe", StopPrice = 77 , LimitPrice = 55 };
+            var updateFields = new UpdateOrderFields { Quantity = 99, Tag = "Pepe", StopPrice = 77, LimitPrice = 55 };
             var updateRequest = new UpdateOrderRequest(_requestTime, 11, updateFields);
             var ticket = OrderTicket.InvalidUpdateOrderId(null, updateRequest);
             Assert.AreEqual(11, ticket.OrderId);
@@ -101,6 +131,10 @@ namespace QuantConnect.Tests.Common.Orders
             Assert.AreEqual(1000, ticket.SubmitRequest.Quantity);
             Assert.AreEqual("Pepe", ticket.SubmitRequest.Tag);
             Assert.AreEqual("This operation is not allowed in Initialize or during warm up: OrderRequest.Submit. Please move this code to the OnWarmupFinished() method.", ticket.SubmitRequest.Response.ErrorMessage);
+            // Verify Python snake_case formatting
+            Messages.SetAlgorithmLanguage(Language.Python);
+            var pythonResponse = OrderResponse.WarmingUp(orderRequest);
+            Assert.AreEqual("This operation is not allowed in initialize or during warm up: OrderRequest.submit. Please move this code to the on_warmup_finished() method.", pythonResponse.ErrorMessage);
         }
 
         [TestCase(8, 0, true, Description = "8 AM - valid submission")]

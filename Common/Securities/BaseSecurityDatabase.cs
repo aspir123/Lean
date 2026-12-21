@@ -90,10 +90,17 @@ namespace QuantConnect.Securities
             lock (DataFolderDatabaseLock)
             {
                 Reset();
-                var newDatabase = _loadFromFromDataFolder();
-                Merge(newDatabase, resetCustomEntries: false);
-                // Make sure we keep this as the data folder database
-                DataFolderDatabase = (T)this;
+                try
+                {
+                    var newDatabase = _loadFromFromDataFolder();
+                    Merge(newDatabase, resetCustomEntries: false);
+                }
+                finally
+                {
+                    // Make sure we keep this as the data folder database, also when the new one can't be read:
+                    // what this one holds is used until it can
+                    DataFolderDatabase = (T)this;
+                }
             }
         }
 
@@ -143,7 +150,7 @@ namespace QuantConnect.Securities
         /// <summary>
         /// Check whether an entry exists for the specified market/symbol/security-type
         /// </summary>
-        /// <param name="market">The market the exchange resides in, i.e, 'usa', 'fxcm', ect...</param>
+        /// <param name="market">The market the exchange resides in, i.e, 'usa', 'fxcm', etc...</param>
         /// <param name="symbol">The particular symbol being traded</param>
         /// <param name="securityType">The security type of the symbol</param>
         public bool ContainsKey(string market, string symbol, SecurityType securityType)
@@ -154,7 +161,7 @@ namespace QuantConnect.Securities
         /// <summary>
         /// Check whether an entry exists for the specified market/symbol/security-type
         /// </summary>
-        /// <param name="market">The market the exchange resides in, i.e, 'usa', 'fxcm', ect...</param>
+        /// <param name="market">The market the exchange resides in, i.e, 'usa', 'fxcm', etc...</param>
         /// <param name="symbol">The particular symbol being traded (Symbol class)</param>
         /// <param name="securityType">The security type of the symbol</param>
         public bool ContainsKey(string market, Symbol symbol, SecurityType securityType)
