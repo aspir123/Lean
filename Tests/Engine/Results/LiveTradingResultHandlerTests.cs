@@ -506,6 +506,92 @@ namespace QuantConnect.Tests.Engine.Results
             Assert.That(debugMessages[0].Message, Does.Contain("Runtime statistic"));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SummaryStatisticsAreLimited(bool live)
+        {
+            using var messaging = new QuantConnect.Messaging.Messaging();
+            var packet = live ? new LiveNodePacket() : (AlgorithmNodePacket)new BacktestNodePacket();
+            BaseResultsHandler handler = live ? new LiveTradingResultHandler() : new BacktestingResultHandler();
+            var result = (IResultHandler)handler;
+            result.Initialize(new(packet, messaging, null, new BacktestingTransactionHandler(), null));
+
+            var algorithm = new AlgorithmStub();
+            algorithm.SetDateTime(new DateTime(2026, 1, 15, 9, 30, 0));
+            // set before the statistics service is available
+            var longText = string.Join(" ", Enumerable.Repeat("word", 100));
+            algorithm.SetSummaryStatistic("Long", longText);
+            result.SetAlgorithm(algorithm, 10);
+            result.Messages.Clear();
+
+            algorithm.SetSummaryStatistic(longText, 1);
+            algorithm.SetSummaryStatistic("Encoded", "TG9yZW0gaXBzdW0gZG9sb3Igc2l0IGFtZXQ=");
+            for (var i = 0; i < BaseResultsHandler.MaxRuntimeStatisticsCount + 10; i++)
+            {
+                algorithm.SetSummaryStatistic($"Key {i}", i);
+            }
+            // updating an existing statistic is still allowed
+            algorithm.SetSummaryStatistic("Key 0", "updated");
+
+            var expectedText = longText.Substring(0, BaseResultsHandler.MaxRuntimeStatisticLength);
+            var summary = algorithm.Statistics.Summary;
+            Assert.AreEqual(expectedText, summary["Long"]);
+            Assert.AreEqual("1", summary[expectedText]);
+            Assert.IsFalse(summary.ContainsKey("Encoded"));
+            Assert.AreEqual("updated", summary["Key 0"]);
+            Assert.AreEqual(BaseResultsHandler.MaxRuntimeStatisticsCount - 2, summary.Keys.Count(key => key.StartsWith("Key ", StringComparison.Ordinal)));
+
+            var debugMessages = result.Messages.OfType<DebugPacket>().ToList();
+            Assert.AreEqual(1, debugMessages.Count);
+            Assert.That(debugMessages[0].Message, Does.Contain("Summary statistic"));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ChartTextIsLimited(bool live)
+        {
+            using var api = new Api.Api();
+            using var messaging = new QuantConnect.Messaging.Messaging();
+            var packet = live ? new LiveNodePacket() : (AlgorithmNodePacket)new BacktestNodePacket();
+            BaseResultsHandler handler = live ? new LiveTradingResultHandler() : new BacktestingResultHandler();
+            var result = (IResultHandler)handler;
+            result.Initialize(new(packet, messaging, api, new BacktestingTransactionHandler(), null));
+
+            var algorithm = new AlgorithmStub();
+            algorithm.SetFinishedWarmingUp();
+            algorithm.SetDateTime(new DateTime(2026, 1, 15, 15, 0, 0));
+            result.SetAlgorithm(algorithm, 10);
+
+            var longText = new string('a', BaseResultsHandler.MaxChartTextLength + 1);
+            var expectedText = longText.Substring(0, BaseResultsHandler.MaxChartTextLength);
+            var series = new Series(longText, SeriesType.Scatter, longText) { IndexName = longText, Tooltip = longText };
+            var chart = new Chart(longText);
+            chart.AddSeries(series);
+            algorithm.AddChart(chart);
+
+            // the points keep going to the same chart and series
+            for (var i = 0; i < 2; i++)
+            {
+                series.AddPoint(new ScatterChartPoint(algorithm.UtcTime.AddMinutes(i), i, longText));
+                result.ProcessSynchronousEvents(true);
+            }
+            algorithm.Plot("Chart", "Series", 1);
+            result.ProcessSynchronousEvents(true);
+
+            Assert.IsFalse(handler.Charts.ContainsKey(longText));
+            Assert.AreEqual(expectedText, handler.Charts[expectedText].Name);
+
+            var storedSeries = handler.Charts[expectedText].Series.Single();
+            Assert.AreEqual(expectedText, storedSeries.Key);
+            Assert.AreEqual(expectedText, storedSeries.Value.Name);
+            Assert.AreEqual(expectedText, storedSeries.Value.Unit);
+            Assert.AreEqual(expectedText, storedSeries.Value.IndexName);
+            Assert.AreEqual(expectedText, storedSeries.Value.Tooltip);
+            CollectionAssert.AreEqual(new[] { expectedText, expectedText }, storedSeries.Value.GetValues<ScatterChartPoint>().Select(point => point.Tooltip));
+
+            Assert.AreEqual(1, handler.Charts["Chart"].Series["Series"].Values.Count);
+        }
+
         [Test]
         public void StoredResultsCarryServerStatistics()
         {

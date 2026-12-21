@@ -999,15 +999,49 @@ namespace QuantConnect.Lean.Engine.Results
             ISeriesPoint value,
             string unit = "$");
 
-        private bool _runtimeStatisticRejectedWarningSent;
+        /// <summary>
+        /// Maximum length of the names, units and tooltips of the charts, longer ones are truncated
+        /// </summary>
+        public const int MaxChartTextLength = 200;
 
         /// <summary>
-        /// Maximum number of runtime statistics
+        /// Gets the series the update belongs to, adding it to the chart if it isn't there yet, and limits the length of their text
+        /// </summary>
+        /// <param name="chart">The chart the series belongs to</param>
+        /// <param name="name">The name of the series</param>
+        /// <param name="update">The series holding the new points</param>
+        /// <returns>The series of the chart</returns>
+        protected static BaseSeries GetOrAddSeries(Chart chart, string name, BaseSeries update)
+        {
+            foreach (var point in update.Values)
+            {
+                if (point is ScatterChartPoint scatterPoint)
+                {
+                    scatterPoint.Tooltip = scatterPoint.Tooltip?.Truncate(MaxChartTextLength);
+                }
+            }
+
+            if (!chart.Series.TryGetValue(name, out var series))
+            {
+                series = chart.TryAddAndGetSeries(name, update);
+                series.Name = name;
+                series.Unit = series.Unit?.Truncate(MaxChartTextLength);
+                series.IndexName = series.IndexName?.Truncate(MaxChartTextLength);
+                series.Tooltip = series.Tooltip?.Truncate(MaxChartTextLength);
+            }
+            return series;
+        }
+
+        private bool _runtimeStatisticRejectedWarningSent;
+        private bool _summaryStatisticRejectedWarningSent;
+
+        /// <summary>
+        /// Maximum number of runtime statistics, and of custom summary statistics
         /// </summary>
         public const int MaxRuntimeStatisticsCount = 50;
 
         /// <summary>
-        /// Maximum length of a runtime statistic key and value
+        /// Maximum length of a runtime or custom summary statistic key and value
         /// </summary>
         public const int MaxRuntimeStatisticLength = 200;
 
@@ -1019,6 +1053,14 @@ namespace QuantConnect.Lean.Engine.Results
         /// <param name="value">Runtime headline statistic value</param>
         /// <returns>True if the statistic was stored</returns>
         protected bool TrySetRuntimeStatistic(string key, string value)
+        {
+            return TrySetStatistic(RuntimeStatistics, "Runtime", key, value, ref _runtimeStatisticRejectedWarningSent);
+        }
+
+        /// <summary>
+        /// Stores a statistic, enforcing the configured count, length and format limits.
+        /// </summary>
+        private bool TrySetStatistic(IDictionary<string, string> statistics, string type, string key, string value, ref bool rejectedWarningSent)
         {
             if (string.IsNullOrEmpty(key))
             {
@@ -1035,32 +1077,32 @@ namespace QuantConnect.Lean.Engine.Results
                 value = value.Substring(0, MaxRuntimeStatisticLength);
             }
 
-            if (IsEncodedRuntimeStatistic(key) || IsEncodedRuntimeStatistic(value))
+            if (IsEncodedStatistic(key) || IsEncodedStatistic(value))
             {
-                SendRuntimeStatisticRejectedWarning($"Runtime statistic '{key}' was ignored: encoded values are not supported, statistics must be human readable text.");
+                SendStatisticRejectedWarning(ref rejectedWarningSent, $"{type} statistic '{key}' was ignored: encoded values are not supported, statistics must be human readable text.");
                 return false;
             }
 
-            if (!RuntimeStatistics.ContainsKey(key) && RuntimeStatistics.Count >= MaxRuntimeStatisticsCount)
+            if (!statistics.ContainsKey(key) && statistics.Count >= MaxRuntimeStatisticsCount)
             {
-                SendRuntimeStatisticRejectedWarning($"Runtime statistic '{key}' was ignored: exceeded maximum runtime statistics count, new statistics will be ignored. Limit is currently set at {MaxRuntimeStatisticsCount}.");
+                SendStatisticRejectedWarning(ref rejectedWarningSent, $"{type} statistic '{key}' was ignored: exceeded maximum {type.ToLowerInvariant()} statistics count, new statistics will be ignored. Limit is currently set at {MaxRuntimeStatisticsCount}.");
                 return false;
             }
 
-            RuntimeStatistics[key] = value;
+            statistics[key] = value;
             return true;
         }
 
         /// <summary>
-        /// Sends a one time debug message to the algorithm when a runtime statistic is rejected
+        /// Sends a one time debug message to the algorithm when a statistic is rejected
         /// </summary>
-        private void SendRuntimeStatisticRejectedWarning(string message)
+        private void SendStatisticRejectedWarning(ref bool rejectedWarningSent, string message)
         {
-            if (_runtimeStatisticRejectedWarningSent)
+            if (rejectedWarningSent)
             {
                 return;
             }
-            _runtimeStatisticRejectedWarningSent = true;
+            rejectedWarningSent = true;
 
             if (this is IResultHandler resultHandler)
             {
@@ -1068,14 +1110,14 @@ namespace QuantConnect.Lean.Engine.Results
             }
             else
             {
-                Log.Trace($"BaseResultsHandler.TrySetRuntimeStatistic(): {message}");
+                Log.Trace($"BaseResultsHandler.TrySetStatistic(): {message}");
             }
         }
 
         /// <summary>
         /// Determines whether the given text looks like an encoded blob (base64 or hexadecimal) rather than a human readable statistic
         /// </summary>
-        private static bool IsEncodedRuntimeStatistic(string text)
+        private static bool IsEncodedStatistic(string text)
         {
             const int minimumLength = 16;
             if (text.Length < minimumLength)
@@ -1419,13 +1461,16 @@ namespace QuantConnect.Lean.Engine.Results
         }
 
         /// <summary>
-        /// Sets or updates a custom summary statistic
+        /// Sets or updates a custom summary statistic, enforcing the same limits as for the runtime statistics
         /// </summary>
         /// <param name="name">The statistic name</param>
         /// <param name="value">The statistic value</param>
         protected void SummaryStatistic(string name, string value)
         {
-            _customSummaryStatistics.AddOrUpdate(name, value);
+            lock (_customSummaryStatistics)
+            {
+                TrySetStatistic(_customSummaryStatistics, "Summary", name, value, ref _summaryStatisticRejectedWarningSent);
+            }
         }
 
         /// <summary>

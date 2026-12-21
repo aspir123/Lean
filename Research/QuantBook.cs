@@ -1055,10 +1055,10 @@ namespace QuantConnect.Research
             var data = new Dictionary<DateTime, DataDictionary<dynamic>>();
 
             //Get all data for each symbol and fill our dictionary
-            foreach (var symbol in symbols)
+            foreach (var symbol in symbols.Distinct())
             {
                 var exchangeHours = MarketHoursDatabase.GetExchangeHours(symbol.ID.Market, symbol, symbol.SecurityType);
-                foreach (var date in QuantConnect.Time.EachTradeableDayInTimeZone(exchangeHours, startTime, endTime, TimeZones.NewYork))
+                foreach (var date in QuantConnect.Time.EachTradeableDayInTimeZone(exchangeHours, startTime, endTime, TimeZones.NewYork, includeExtendedMarketHours: false))
                 {
                     var currentData = new Fundamental(date, symbol);
                     var time = currentData.EndTime;
